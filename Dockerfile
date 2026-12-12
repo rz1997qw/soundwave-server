@@ -11,8 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Pasang bgutil PO Token HTTP Server (port 4416)
-RUN git clone --single-branch --branch 1.2.2 https://github.com /opt/bgutil \
+RUN git clone --depth 1 https://https://github.comBrainicism/bgutil-ytdlp-pot-provider.git /opt/bgutil \
     && cd /opt/bgutil/server \
     && npm install \
     && npx tsc
