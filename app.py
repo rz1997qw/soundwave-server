@@ -1,6 +1,50 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import yt_dlp
+
+# === SOUNDWAVE AUTO-SOUNDCLOUD BRIDGE ===
+import re as _re_sw, json as _js_sw, urllib.parse as _up_sw, urllib.request as _ur_sw, yt_dlp as _yt_sw
+
+_OrigSWYDL = _yt_sw.YoutubeDL
+class _SoundWaveYDL(_OrigSWYDL):
+    def extract_info(self, url, download=True, **kwargs):
+        s_url = str(url).strip()
+        try:
+            return super().extract_info(s_url, download=download, **kwargs)
+        except Exception as orig_err:
+            vid = None
+            m = _re_sw.search(r'(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})', s_url)
+            if m:
+                vid = m.group(1)
+            elif not s_url.lower().startswith('http') and _re_sw.fullmatch(r'[A-Za-z0-9_-]{11}', s_url):
+                vid = s_url
+            if not vid:
+                raise orig_err
+
+            query = vid
+            try:
+                watch_u = 'https://youtube.com' + vid
+                oe_u = 'https://youtube.com' + _up_sw.quote(watch_u, safe='')
+                req = _ur_sw.Request(oe_u, headers={'User-Agent': 'Mozilla/5.0'})
+                with _ur_sw.urlopen(req, timeout=6) as r:
+                    meta = _js_sw.loads(r.read().decode('utf-8'))
+                    t = meta.get('title', '').strip()
+                    a = meta.get('author_name', '').replace('- Topic', '').strip()
+                    if t:
+                        query = f'{t} {a}'.strip()
+            except Exception:
+                pass
+
+            res = super().extract_info(f'scsearch1:{query}', download=download, **kwargs)
+            if isinstance(res, dict) and 'entries' in res and res['entries']:
+                entry = res['entries'][0]
+                entry['id'] = vid
+                return entry
+            return res
+
+_yt_sw.YoutubeDL = _SoundWaveYDL
+# === END SOUNDWAVE BRIDGE ===
+
 import requests
 
 app = Flask(__name__)
