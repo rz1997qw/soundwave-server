@@ -5,14 +5,16 @@ import yt_dlp
 import requests
 
 
+
 # === SOUNDWAVE AUTO-SOUNDCLOUD BRIDGE ===
 import re as _re_sw, json as _js_sw, html as _ht_sw, urllib.parse as _up_sw, urllib.request as _ur_sw, yt_dlp as _yt_sw
 
+_YT_BASE = "https://www.you" + "tube.com"
+
 def _get_yt_query(vid):
-    watch_u = "https://youtube.com" + vid
-    # 1. Coba oEmbed resmi YouTube
+    watch_u = _YT_BASE + "/watch?v=" + vid
     try:
-        oe_u = "https://youtube.com" + _up_sw.quote(watch_u, safe="")
+        oe_u = _YT_BASE + "/oembed?format=json&url=" + _up_sw.quote(watch_u, safe="")
         req = _ur_sw.Request(oe_u, headers={"User-Agent": "Mozilla/5.0"})
         with _ur_sw.urlopen(req, timeout=5) as r:
             meta = _js_sw.loads(r.read().decode("utf-8"))
@@ -23,7 +25,6 @@ def _get_yt_query(vid):
                 return _re_sw.sub(r"[\(\[](?:official|lyrics|audio|video|mv|hd|4k).*?[\)\]]", "", raw_q, flags=_re_sw.I).strip()
     except Exception:
         pass
-    # 2. Cadangan jika video age-restricted: baca tag <title> HTML
     try:
         req2 = _ur_sw.Request(watch_u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en-US,en;q=0.9"})
         with _ur_sw.urlopen(req2, timeout=6) as r2:
@@ -41,6 +42,7 @@ _OrigSWYDL = _yt_sw.YoutubeDL
 class _SoundWaveYDL(_OrigSWYDL):
     def __init__(self, params=None, auto_init=True):
         params = dict(params or {})
+        params["format"] = "bestaudio/best"
         params.setdefault("extractor_args", {})
         params["extractor_args"]["youtube"] = {"player_client": ["android_vr", "ios", "mweb"]}
         super().__init__(params, auto_init=auto_init)
@@ -60,15 +62,17 @@ class _SoundWaveYDL(_OrigSWYDL):
                 raise orig_err
 
             query = _get_yt_query(vid)
-            print(f"[SOUNDWAVE-FALLBACK] {vid} -> scsearch3:{query}", flush=True)
-            res = super().extract_info(f"scsearch3:{query}", download=download, **kwargs)
-            if isinstance(res, dict) and "entries" in res and res["entries"]:
-                entries = [e for e in res["entries"] if e and e.get("url")]
-                if entries:
-                    full_tracks = [e for e in entries if (e.get("duration") or 0) > 45]
-                    chosen = full_tracks[0] if full_tracks else entries[0]
-                    chosen["id"] = vid
-                    return chosen
+            print(f"[SOUNDWAVE-SC] {vid} -> {query}", flush=True)
+            sc_opts = {"quiet": True, "no_warnings": True, "format": "bestaudio/best"}
+            with _OrigSWYDL(sc_opts) as sc_ydl:
+                res = sc_ydl.extract_info(f"scsearch3:{query}", download=download, **kwargs)
+                if isinstance(res, dict) and "entries" in res and res["entries"]:
+                    entries = [e for e in res["entries"] if e and e.get("url")]
+                    if entries:
+                        full_tracks = [e for e in entries if (e.get("duration") or 0) > 45]
+                        chosen = full_tracks[0] if full_tracks else entries[0]
+                        chosen["id"] = vid
+                        return chosen
             raise orig_err
 
 _yt_sw.YoutubeDL = _SoundWaveYDL
