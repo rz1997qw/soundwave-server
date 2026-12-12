@@ -6,15 +6,16 @@ import requests
 
 
 
+
 # === SOUNDWAVE AUTO-SOUNDCLOUD BRIDGE ===
 import re as _re_sw, json as _js_sw, html as _ht_sw, urllib.parse as _up_sw, urllib.request as _ur_sw, yt_dlp as _yt_sw
 
-_YT_BASE = "https://www.you" + "tube.com"
+_YT_DOMAIN = "www.you" + "tube.com"
 
 def _get_yt_query(vid):
-    watch_u = _YT_BASE + "/watch?v=" + vid
+    watch_u = "https://" + _YT_DOMAIN + "/watch?v=" + vid
     try:
-        oe_u = _YT_BASE + "/oembed?format=json&url=" + _up_sw.quote(watch_u, safe="")
+        oe_u = "https://" + _YT_DOMAIN + "/oembed?format=json&url=" + _up_sw.quote(watch_u, safe="")
         req = _ur_sw.Request(oe_u, headers={"User-Agent": "Mozilla/5.0"})
         with _ur_sw.urlopen(req, timeout=5) as r:
             meta = _js_sw.loads(r.read().decode("utf-8"))
@@ -38,6 +39,16 @@ def _get_yt_query(vid):
         pass
     return vid
 
+def _has_valid_stream(info):
+    if not isinstance(info, dict):
+        return False
+    if info.get("url") and str(info.get("url")).startswith("http"):
+        return True
+    for f in (info.get("formats") or []):
+        if isinstance(f, dict) and f.get("url") and str(f.get("url")).startswith("http") and f.get("acodec") != "none":
+            return True
+    return False
+
 _OrigSWYDL = _yt_sw.YoutubeDL
 class _SoundWaveYDL(_OrigSWYDL):
     def __init__(self, params=None, auto_init=True):
@@ -49,31 +60,34 @@ class _SoundWaveYDL(_OrigSWYDL):
 
     def extract_info(self, url, download=True, **kwargs):
         s_url = str(url).strip()
-        try:
+        if s_url.startswith("ytsearch") or s_url.startswith("scsearch"):
             return super().extract_info(s_url, download=download, **kwargs)
-        except Exception as orig_err:
-            vid = None
-            m = _re_sw.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})", s_url)
-            if m:
-                vid = m.group(1)
-            elif not s_url.lower().startswith("http") and _re_sw.fullmatch(r"[A-Za-z0-9_-]{11}", s_url):
-                vid = s_url
-            if not vid:
-                raise orig_err
 
+        vid = None
+        m = _re_sw.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})", s_url)
+        if m:
+            vid = m.group(1)
+        elif not s_url.lower().startswith("http") and _re_sw.fullmatch(r"[A-Za-z0-9_-]{11}", s_url):
+            vid = s_url
+
+        if vid:
             query = _get_yt_query(vid)
-            print(f"[SOUNDWAVE-SC] {vid} -> {query}", flush=True)
+            print(f"[SOUNDWAVE-DIRECT-SC] {vid} -> {query}", flush=True)
             sc_opts = {"quiet": True, "no_warnings": True, "format": "bestaudio/best"}
             with _OrigSWYDL(sc_opts) as sc_ydl:
                 res = sc_ydl.extract_info(f"scsearch3:{query}", download=download, **kwargs)
                 if isinstance(res, dict) and "entries" in res and res["entries"]:
-                    entries = [e for e in res["entries"] if e and e.get("url")]
+                    entries = [e for e in res["entries"] if e and _has_valid_stream(e)]
                     if entries:
                         full_tracks = [e for e in entries if (e.get("duration") or 0) > 45]
                         chosen = full_tracks[0] if full_tracks else entries[0]
                         chosen["id"] = vid
                         return chosen
-            raise orig_err
+
+        info = super().extract_info(s_url, download=download, **kwargs)
+        if _has_valid_stream(info):
+            return info
+        raise RuntimeError("No valid audio stream found")
 
 _yt_sw.YoutubeDL = _SoundWaveYDL
 if "YoutubeDL" in globals():
