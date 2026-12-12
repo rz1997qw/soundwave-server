@@ -2,50 +2,79 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 import yt_dlp
 
+import requests
+
+
 # === SOUNDWAVE AUTO-SOUNDCLOUD BRIDGE ===
-import re as _re_sw, json as _js_sw, urllib.parse as _up_sw, urllib.request as _ur_sw, yt_dlp as _yt_sw
+import re as _re_sw, json as _js_sw, html as _ht_sw, urllib.parse as _up_sw, urllib.request as _ur_sw, yt_dlp as _yt_sw
+
+def _get_yt_query(vid):
+    watch_u = "https://youtube.com" + vid
+    # 1. Coba oEmbed resmi YouTube
+    try:
+        oe_u = "https://youtube.com" + _up_sw.quote(watch_u, safe="")
+        req = _ur_sw.Request(oe_u, headers={"User-Agent": "Mozilla/5.0"})
+        with _ur_sw.urlopen(req, timeout=5) as r:
+            meta = _js_sw.loads(r.read().decode("utf-8"))
+            t = meta.get("title", "").strip()
+            a = meta.get("author_name", "").replace("- Topic", "").strip()
+            if t:
+                raw_q = f"{t} {a}".strip()
+                return _re_sw.sub(r"[\(\[](?:official|lyrics|audio|video|mv|hd|4k).*?[\)\]]", "", raw_q, flags=_re_sw.I).strip()
+    except Exception:
+        pass
+    # 2. Cadangan jika video age-restricted: baca tag <title> HTML
+    try:
+        req2 = _ur_sw.Request(watch_u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en-US,en;q=0.9"})
+        with _ur_sw.urlopen(req2, timeout=6) as r2:
+            page = r2.read().decode("utf-8", errors="ignore")
+            m_t = _re_sw.search(r"<title>(.*?)</title>", page, flags=_re_sw.S | _re_sw.I)
+            if m_t:
+                t = _ht_sw.unescape(m_t.group(1)).replace("- YouTube", "").strip()
+                if t and t.lower() != "youtube":
+                    return _re_sw.sub(r"[\(\[](?:official|lyrics|audio|video|mv|hd|4k).*?[\)\]]", "", t, flags=_re_sw.I).strip()
+    except Exception:
+        pass
+    return vid
 
 _OrigSWYDL = _yt_sw.YoutubeDL
 class _SoundWaveYDL(_OrigSWYDL):
+    def __init__(self, params=None, auto_init=True):
+        params = dict(params or {})
+        params.setdefault("extractor_args", {})
+        params["extractor_args"]["youtube"] = {"player_client": ["android_vr", "ios", "mweb"]}
+        super().__init__(params, auto_init=auto_init)
+
     def extract_info(self, url, download=True, **kwargs):
         s_url = str(url).strip()
         try:
             return super().extract_info(s_url, download=download, **kwargs)
         except Exception as orig_err:
             vid = None
-            m = _re_sw.search(r'(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})', s_url)
+            m = _re_sw.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})", s_url)
             if m:
                 vid = m.group(1)
-            elif not s_url.lower().startswith('http') and _re_sw.fullmatch(r'[A-Za-z0-9_-]{11}', s_url):
+            elif not s_url.lower().startswith("http") and _re_sw.fullmatch(r"[A-Za-z0-9_-]{11}", s_url):
                 vid = s_url
             if not vid:
                 raise orig_err
 
-            query = vid
-            try:
-                watch_u = 'https://youtube.com' + vid
-                oe_u = 'https://youtube.com' + _up_sw.quote(watch_u, safe='')
-                req = _ur_sw.Request(oe_u, headers={'User-Agent': 'Mozilla/5.0'})
-                with _ur_sw.urlopen(req, timeout=6) as r:
-                    meta = _js_sw.loads(r.read().decode('utf-8'))
-                    t = meta.get('title', '').strip()
-                    a = meta.get('author_name', '').replace('- Topic', '').strip()
-                    if t:
-                        query = f'{t} {a}'.strip()
-            except Exception:
-                pass
-
-            res = super().extract_info(f'scsearch1:{query}', download=download, **kwargs)
-            if isinstance(res, dict) and 'entries' in res and res['entries']:
-                entry = res['entries'][0]
-                entry['id'] = vid
-                return entry
-            return res
+            query = _get_yt_query(vid)
+            print(f"[SOUNDWAVE-FALLBACK] {vid} -> scsearch3:{query}", flush=True)
+            res = super().extract_info(f"scsearch3:{query}", download=download, **kwargs)
+            if isinstance(res, dict) and "entries" in res and res["entries"]:
+                entries = [e for e in res["entries"] if e and e.get("url")]
+                if entries:
+                    full_tracks = [e for e in entries if (e.get("duration") or 0) > 45]
+                    chosen = full_tracks[0] if full_tracks else entries[0]
+                    chosen["id"] = vid
+                    return chosen
+            raise orig_err
 
 _yt_sw.YoutubeDL = _SoundWaveYDL
+if "YoutubeDL" in globals():
+    globals()["YoutubeDL"] = _SoundWaveYDL
 # === END SOUNDWAVE BRIDGE ===
-
-import requests
 
 app = Flask(__name__)
 
