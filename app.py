@@ -7,7 +7,8 @@ import requests
 
 
 
-# === SOUNDWAVE AUTO-SOUNDCLOUD BRIDGE ===
+
+# === SOUNDWAVE POT TOKEN + FALLBACK ===
 import re as _re_sw, json as _js_sw, html as _ht_sw, urllib.parse as _up_sw, urllib.request as _ur_sw, yt_dlp as _yt_sw
 
 _YT_DOMAIN = "www.you" + "tube.com"
@@ -16,8 +17,7 @@ def _get_yt_query(vid):
     watch_u = "https://" + _YT_DOMAIN + "/watch?v=" + vid
     try:
         oe_u = "https://" + _YT_DOMAIN + "/oembed?format=json&url=" + _up_sw.quote(watch_u, safe="")
-        req = _ur_sw.Request(oe_u, headers={"User-Agent": "Mozilla/5.0"})
-        with _ur_sw.urlopen(req, timeout=5) as r:
+        with _ur_sw.urlopen(_ur_sw.Request(oe_u, headers={"User-Agent": "Mozilla/5.0"}), timeout=5) as r:
             meta = _js_sw.loads(r.read().decode("utf-8"))
             t = meta.get("title", "").strip()
             a = meta.get("author_name", "").replace("- Topic", "").strip()
@@ -26,73 +26,46 @@ def _get_yt_query(vid):
                 return _re_sw.sub(r"[\(\[](?:official|lyrics|audio|video|mv|hd|4k).*?[\)\]]", "", raw_q, flags=_re_sw.I).strip()
     except Exception:
         pass
-    try:
-        req2 = _ur_sw.Request(watch_u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Accept-Language": "en-US,en;q=0.9"})
-        with _ur_sw.urlopen(req2, timeout=6) as r2:
-            page = r2.read().decode("utf-8", errors="ignore")
-            m_t = _re_sw.search(r"<title>(.*?)</title>", page, flags=_re_sw.S | _re_sw.I)
-            if m_t:
-                t = _ht_sw.unescape(m_t.group(1)).replace("- YouTube", "").strip()
-                if t and t.lower() != "youtube":
-                    return _re_sw.sub(r"[\(\[](?:official|lyrics|audio|video|mv|hd|4k).*?[\)\]]", "", t, flags=_re_sw.I).strip()
-    except Exception:
-        pass
     return vid
-
-def _has_valid_stream(info):
-    if not isinstance(info, dict):
-        return False
-    if info.get("url") and str(info.get("url")).startswith("http"):
-        return True
-    for f in (info.get("formats") or []):
-        if isinstance(f, dict) and f.get("url") and str(f.get("url")).startswith("http") and f.get("acodec") != "none":
-            return True
-    return False
 
 _OrigSWYDL = _yt_sw.YoutubeDL
 class _SoundWaveYDL(_OrigSWYDL):
     def __init__(self, params=None, auto_init=True):
         params = dict(params or {})
-        params["format"] = "bestaudio/best"
         params.setdefault("extractor_args", {})
-        params["extractor_args"]["youtube"] = {"player_client": ["android_vr", "ios", "mweb"]}
+        params["extractor_args"]["youtubepot-bgutilhttp"] = {"base_url": ["http://127.0.0.1:4416"]}
+        params["extractor_args"]["youtube"] = {"player_client": ["mweb", "web"]}
         super().__init__(params, auto_init=auto_init)
 
     def extract_info(self, url, download=True, **kwargs):
         s_url = str(url).strip()
-        if s_url.startswith("ytsearch") or s_url.startswith("scsearch"):
+        try:
             return super().extract_info(s_url, download=download, **kwargs)
-
-        vid = None
-        m = _re_sw.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})", s_url)
-        if m:
-            vid = m.group(1)
-        elif not s_url.lower().startswith("http") and _re_sw.fullmatch(r"[A-Za-z0-9_-]{11}", s_url):
-            vid = s_url
-
-        if vid:
+        except Exception as orig_err:
+            vid = None
+            m = _re_sw.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/))([A-Za-z0-9_-]{11})", s_url)
+            if m:
+                vid = m.group(1)
+            elif not s_url.lower().startswith("http") and _re_sw.fullmatch(r"[A-Za-z0-9_-]{11}", s_url):
+                vid = s_url
+            if not vid:
+                raise orig_err
             query = _get_yt_query(vid)
-            print(f"[SOUNDWAVE-DIRECT-SC] {vid} -> {query}", flush=True)
             sc_opts = {"quiet": True, "no_warnings": True, "format": "bestaudio/best"}
             with _OrigSWYDL(sc_opts) as sc_ydl:
                 res = sc_ydl.extract_info(f"scsearch3:{query}", download=download, **kwargs)
                 if isinstance(res, dict) and "entries" in res and res["entries"]:
-                    entries = [e for e in res["entries"] if e and _has_valid_stream(e)]
+                    entries = [e for e in res["entries"] if e and e.get("url")]
                     if entries:
-                        full_tracks = [e for e in entries if (e.get("duration") or 0) > 45]
-                        chosen = full_tracks[0] if full_tracks else entries[0]
+                        chosen = entries[0]
                         chosen["id"] = vid
                         return chosen
-
-        info = super().extract_info(s_url, download=download, **kwargs)
-        if _has_valid_stream(info):
-            return info
-        raise RuntimeError("No valid audio stream found")
+            raise orig_err
 
 _yt_sw.YoutubeDL = _SoundWaveYDL
 if "YoutubeDL" in globals():
     globals()["YoutubeDL"] = _SoundWaveYDL
-# === END SOUNDWAVE BRIDGE ===
+# === END SOUNDWAVE POT TOKEN ===
 
 app = Flask(__name__)
 
